@@ -1,28 +1,29 @@
-from fastapi import APIRouter, HTTPException, Request, Depends
-from pydantic import BaseModel
-from app.services.chat_service import ChatService
-from app.services.chat_history import ChatHistory
-from app.services.analytics import Analytics
-from app.auth import get_current_user, require_project_owner
-from firebase_admin import firestore
 import logging
 import time
-from datetime import datetime
 from collections import defaultdict
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
+
+from app.auth import get_current_user, require_project_owner
+from app.layers.layer3_retrieval import DocumentRetriever
+from app.repositories.firestore_client import get_db
+from app.services.analytics import Analytics, get_analytics
+from app.services.chat_history import ChatHistory, get_chat_history
+from app.services.chat_service import ChatService
+from app.services.embedding_service import EmbeddingService, get_embedder
 
 router = APIRouter()
-db = firestore.client()
 logger = logging.getLogger(__name__)
 
-_chat_service = None
 
-
-def get_chat_service() -> ChatService:
-    """Build the pipeline once. Loading it per request reloads the models every time."""
-    global _chat_service
-    if _chat_service is None:
-        _chat_service = ChatService()
-    return _chat_service
+def get_chat_service(
+    db=Depends(get_db),
+    embedder: EmbeddingService = Depends(get_embedder),
+) -> ChatService:
+    """The answer pipeline. Cheap to build: the embedder is shared."""
+    return ChatService(DocumentRetriever(db, embedder))
 
 
 # Simple in-memory rate limiting (per project + IP)
@@ -56,7 +57,15 @@ def check_rate_limit(project_id: str, ip: str) -> bool:
 
 
 @router.post("/api/chat/{project_id}", response_model=ChatResponse)
-async def chat_with_project(project_id: str, request: Request, message: ChatMessage):
+async def chat_with_project(
+    project_id: str,
+    request: Request,
+    message: ChatMessage,
+    db=Depends(get_db),
+    chat_service: ChatService = Depends(get_chat_service),
+    history: ChatHistory = Depends(get_chat_history),
+    analytics: Analytics = Depends(get_analytics),
+):
     """Public chat endpoint. Answers only from this project's uploaded PDF."""
     start_time = time.time()
 
@@ -72,13 +81,13 @@ async def chat_with_project(project_id: str, request: Request, message: ChatMess
         if not check_rate_limit(project_id, client_ip):
             raise HTTPException(status_code=429, detail="Rate limit exceeded. Max 30 messages per minute.")
 
-        result = await get_chat_service().process_message(
+        result = await chat_service.process_message(
             message.message,
             message.chat_history,
             project_id=project_id,
         )
 
-        await ChatHistory.save_message(
+        await history.save_message(
             project_id,
             message.message,
             result["response"],
@@ -86,7 +95,7 @@ async def chat_with_project(project_id: str, request: Request, message: ChatMess
             result["grounded"],
         )
 
-        await Analytics.track_message(
+        await analytics.track_message(
             project_id,
             result["confidence"],
             result["grounded"],
@@ -103,16 +112,27 @@ async def chat_with_project(project_id: str, request: Request, message: ChatMess
 
 
 @router.get("/api/projects/{project_id}/history")
-async def get_chat_history(project_id: str, limit: int = 50, user=Depends(get_current_user)):
+async def read_chat_history(
+    project_id: str,
+    limit: int = 50,
+    user=Depends(get_current_user),
+    db=Depends(get_db),
+    history: ChatHistory = Depends(get_chat_history),
+):
     """Chat history for a project (owner only)"""
-    require_project_owner(project_id, user)
-    history = await ChatHistory.get_chat_history(project_id, min(limit, 200))
-    return {"projectId": project_id, "messages": history, "count": len(history)}
+    require_project_owner(project_id, user, db)
+    messages = await history.get_chat_history(project_id, min(limit, 200))
+    return {"projectId": project_id, "messages": messages, "count": len(messages)}
 
 
 @router.delete("/api/projects/{project_id}/history")
-async def clear_chat_history(project_id: str, user=Depends(get_current_user)):
+async def clear_chat_history(
+    project_id: str,
+    user=Depends(get_current_user),
+    db=Depends(get_db),
+    history: ChatHistory = Depends(get_chat_history),
+):
     """Clear chat history for a project (owner only)"""
-    require_project_owner(project_id, user)
-    await ChatHistory.clear_chat_history(project_id)
+    require_project_owner(project_id, user, db)
+    await history.clear_chat_history(project_id)
     return {"projectId": project_id, "status": "cleared"}
