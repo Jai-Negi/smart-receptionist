@@ -97,7 +97,6 @@ npm run dev                     # runs on http://localhost:3000
 |---|---|---|
 | POST | `/api/chat/{project_id}` | Ask a question and get an answer with confidence |
 | GET | `/api/projects/{project_id}` | Project details |
-| POST | `/api/projects/{project_id}/trigger-processing` | Process uploaded PDFs |
 | GET | `/api/projects/{project_id}/history` | Chat history |
 | DELETE | `/api/projects/{project_id}/history` | Clear chat history |
 | GET | `/api/projects/{project_id}/stats` | Analytics for the dashboard |
@@ -106,7 +105,7 @@ npm run dev                     # runs on http://localhost:3000
 
 ```
 backend/app/layers/     The five answer layers
-backend/app/services/   Embeddings, PDF chunking, processing queue, chat and analytics
+backend/app/services/   Embeddings, PDF chunking, chat and analytics
 backend/app/routes/     Chat, project and analytics endpoints
 frontend/app/           Landing, auth, dashboard, project and chat pages
 firestore.rules         Database access rules
