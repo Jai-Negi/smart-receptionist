@@ -1,10 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import axios from 'axios';
-import { authHeaders } from '@/lib/authHeaders';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+import { api } from '@/lib/apiClient';
 
 export default function ChatHistory({ projectId }) {
   const [messages, setMessages] = useState([]);
@@ -15,13 +12,13 @@ export default function ChatHistory({ projectId }) {
     if (!projectId) return;
     (async () => {
       try {
-        const res = await axios.get(
-          `${API_URL}/api/projects/${projectId}/history?limit=100`,
-          { headers: await authHeaders() }
+        const data = await api.get(
+          `/api/projects/${encodeURIComponent(projectId)}/history?limit=100`,
+          { auth: true }
         );
-        setMessages(res.data.messages || []);
+        setMessages(data.messages || []);
       } catch (err) {
-        setError(err.response?.data?.detail || err.message || 'Failed to load history');
+        setError(err.detail || err.message || 'Failed to load history');
       } finally {
         setLoading(false);
       }
@@ -31,13 +28,10 @@ export default function ChatHistory({ projectId }) {
   const clearHistory = async () => {
     if (!confirm('Clear all chat history? This cannot be undone.')) return;
     try {
-      await axios.delete(
-        `${API_URL}/api/projects/${projectId}/history`,
-        { headers: await authHeaders() }
-      );
+      await api.delete(`/api/projects/${encodeURIComponent(projectId)}/history`, { auth: true });
       setMessages([]);
     } catch (err) {
-      setError('Failed to clear history');
+      setError(err.detail || 'Failed to clear history');
     }
   };
 
