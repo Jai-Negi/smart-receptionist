@@ -20,17 +20,24 @@ def test_cors_allows_any_origin_without_credentials(client):
     assert "access-control-allow-credentials" not in response.headers
 
 
-def test_no_routers_or_firebase_loaded_without_routers():
-    # A fresh interpreter, so modules imported by other tests do not count.
+def test_full_app_builds_and_serves_health_without_credentials():
+    # Every router is included. A fresh interpreter with credential variables
+    # removed, so nothing from other tests or the shell can help the app start.
     script = (
         "import sys\n"
+        "import firebase_admin\n"
+        "from fastapi.testclient import TestClient\n"
+        "from app.core.settings import Settings\n"
         "from app.factory import create_app\n"
-        "create_app(include_routers=False)\n"
-        "prefixes = ('app.routes', 'app.services', 'app.layers',\n"
-        "            'firebase_admin', 'google.cloud')\n"
-        "print(','.join(m for m in sys.modules if m.startswith(prefixes)))\n"
+        "app = create_app(Settings(), include_routers=True,\n"
+        "                 firebase_initialiser=lambda settings: None)\n"
+        "with TestClient(app) as client:\n"
+        "    assert client.get('/health').status_code == 200\n"
+        "assert not firebase_admin._apps, 'a Firebase app was started'\n"
+        "assert 'app.routes.chat' in sys.modules, 'routers were not included'\n"
+        "heavy = ('torch', 'sentence_transformers')\n"
+        "print(','.join(m for m in sys.modules if m.startswith(heavy)))\n"
     )
-    # Strip credential variables so the build cannot lean on them.
     env = {
         key: value
         for key, value in os.environ.items()
