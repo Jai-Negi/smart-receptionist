@@ -1,13 +1,17 @@
 """In-memory stand-in for the parts of the Firestore client the app uses.
 
 Covers collection and document references, subcollections, get, set,
-update, add, delete, stream, order_by and limit. It does not interpret
-sentinels such as SERVER_TIMESTAMP: they are stored as given.
+update, add, delete, stream, order_by and limit. SERVER_TIMESTAMP is
+replaced with an increasing UTC time, as the server would. Other sentinels
+are stored as given.
 """
 
 import copy
 import itertools
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, List, Optional, Tuple
+
+from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP
 
 ASCENDING = "ASCENDING"
 DESCENDING = "DESCENDING"
@@ -49,17 +53,18 @@ class FakeDocumentReference:
         return FakeDocumentSnapshot(self, self._client._docs.get(self._path))
 
     def set(self, data: dict, merge: bool = False) -> None:
+        data = self._client._resolve(data)
         existing = self._client._docs.get(self._path)
         if merge and existing is not None:
-            existing.update(copy.deepcopy(data))
+            existing.update(data)
         else:
-            self._client._docs[self._path] = copy.deepcopy(data)
+            self._client._docs[self._path] = data
 
     def update(self, data: dict) -> None:
         existing = self._client._docs.get(self._path)
         if existing is None:
             raise FakeNotFound(f"No document to update: {self.path}")
-        existing.update(copy.deepcopy(data))
+        existing.update(self._client._resolve(data))
 
     def delete(self) -> None:
         self._client._docs.pop(self._path, None)
@@ -132,6 +137,16 @@ class FakeFirestore:
     def __init__(self) -> None:
         self._docs: Dict[Tuple[str, ...], Dict[str, Any]] = {}
         self._ids = itertools.count(1)
+        self._ticks = itertools.count(1)
+        self._epoch = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    def _resolve(self, data: dict) -> dict:
+        """Copy data, replacing SERVER_TIMESTAMP with a strictly later time each write."""
+        resolved = copy.deepcopy(data)
+        for key, value in resolved.items():
+            if value is SERVER_TIMESTAMP:
+                resolved[key] = self._epoch + timedelta(seconds=next(self._ticks))
+        return resolved
 
     def _next_id(self) -> str:
         return f"auto-{next(self._ids)}"
