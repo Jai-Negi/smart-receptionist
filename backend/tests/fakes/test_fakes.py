@@ -110,6 +110,20 @@ class TestFakeFirestore:
 
         assert snap.to_dict() == {"status": "processing"}
 
+    def test_server_timestamp_becomes_increasing_time(self, fake_db):
+        from datetime import datetime
+
+        from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP
+
+        messages = fake_db.collection("projects").document("p1").collection("messages")
+        _, first = messages.add({"timestamp": SERVER_TIMESTAMP})
+        _, second = messages.add({"timestamp": SERVER_TIMESTAMP})
+
+        t1 = first.get().to_dict()["timestamp"]
+        t2 = second.get().to_dict()["timestamp"]
+        assert isinstance(t1, datetime)
+        assert t2 > t1
+
     def test_delete_missing_document_is_a_no_op(self, fake_db):
         fake_db.collection("projects").document("nope").delete()
 
