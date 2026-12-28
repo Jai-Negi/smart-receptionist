@@ -1,5 +1,5 @@
 from fastapi import Header, HTTPException
-from firebase_admin import auth as firebase_auth, firestore
+from firebase_admin import auth as firebase_auth
 
 
 def get_current_user(authorization: str = Header(None)) -> dict:
@@ -14,9 +14,8 @@ def get_current_user(authorization: str = Header(None)) -> dict:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
-def require_project_owner(project_id: str, user: dict) -> dict:
+def require_project_owner(project_id: str, user: dict, db) -> dict:
     """Return the project if the signed-in user owns it, otherwise raise"""
-    db = firestore.client()
     doc = db.collection("projects").document(project_id).get()
 
     if not doc.exists:
