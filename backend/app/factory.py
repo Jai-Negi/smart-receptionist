@@ -1,30 +1,22 @@
 """Application factory for the AI Receptionist API.
 
-Building the app through ``create_app`` keeps import-time side effects out of
-tests. Routers are imported only when ``include_routers`` is true, because
-several route and service modules still create a Firestore client at import.
+``create_app`` builds the app without side effects. Firebase starts in the
+lifespan, so building the app (for example in tests) needs no credentials.
 """
 
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from typing import AsyncIterator, Callable, Optional
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.core.firebase import init_firebase
+from app.core.settings import Settings, get_settings
 
-@asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Run startup and shutdown work for the app."""
-    app.state.started = True
-    try:
-        yield
-    finally:
-        app.state.started = False
+FirebaseInitialiser = Callable[[Settings], object]
 
 
 def _include_routers(app: FastAPI) -> None:
-    # Imported here so that building the app without routers never touches
-    # Firebase or loads the embedding model.
     from app.routes.analytics import router as analytics_router
     from app.routes.chat import router as chat_router
     from app.routes.projects import router as projects_router
@@ -34,19 +26,37 @@ def _include_routers(app: FastAPI) -> None:
     app.include_router(analytics_router)
 
 
-def create_app(*, include_routers: bool = True) -> FastAPI:
+def create_app(
+    settings: Optional[Settings] = None,
+    *,
+    include_routers: bool = True,
+    firebase_initialiser: FirebaseInitialiser = init_firebase,
+) -> FastAPI:
     """Build the FastAPI app.
 
     Args:
+        settings: app settings. Defaults to settings from the environment.
         include_routers: include the chat, projects and analytics routers.
-            Tests pass False to build the app without Firebase credentials.
+        firebase_initialiser: called once at start-up. Tests pass a no-op.
     """
+    settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        firebase_initialiser(settings)
+        app.state.started = True
+        try:
+            yield
+        finally:
+            app.state.started = False
+
     app = FastAPI(
         title="AI Receptionist API",
         description="RAG-powered AI receptionist chatbot",
         version="1.0.0",
         lifespan=lifespan,
     )
+    app.state.settings = settings
     app.state.started = False
 
     app.add_middleware(
