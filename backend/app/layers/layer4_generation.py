@@ -6,15 +6,22 @@ Layer 4: LLM Generation + Redaction
 - Returns clean response
 """
 
+import logging
 import re
-import os
-from typing import List
-from dotenv import load_dotenv
-from pydantic import BaseModel
-from layer3_retrieval import Document
+from typing import Callable, List, Optional
 
-load_dotenv('.env.local')
-load_dotenv()
+from pydantic import BaseModel
+
+from app.core.settings import get_settings
+
+logger = logging.getLogger(__name__)
+
+LLMCall = Callable[[str], str]
+
+
+class LLMCallError(RuntimeError):
+    """The LLM could not be called or returned nothing usable."""
+
 
 class GenerationResult(BaseModel):
     """Result of LLM generation"""
@@ -35,52 +42,42 @@ class LLMGenerator:
         'credit_card': r'\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b',
     }
     
-    def __init__(self):
-        print("Initializing LLM Generator...")
-        print("✓ Ready to generate responses with Groq")
-    
-    def generate(self, query: str, documents: List[Document]) -> GenerationResult:
+    def __init__(self, llm_call: Optional[LLMCall] = None):
         """
-        Generate response based on query and retrieved documents
-        
         Args:
-            query: User's question
-            documents: Retrieved relevant documents
-            
-        Returns:
-            GenerationResult with generated response
+            llm_call: sends a prompt and returns the reply text, raising on
+                failure. Defaults to Groq. Tests pass a fake.
         """
+        self._llm_call = llm_call or _call_groq
+
+    def generate(self, query: str, chunks: List[str]) -> GenerationResult:
+        """
+        Generate a response from the query and the retrieved chunk texts.
+
+        An LLM failure gives success=False. Its error text is never
+        returned as an answer.
+        """
+        prompt = self._build_prompt(query, chunks)
+
         try:
-            # Build prompt
-            prompt = self._build_prompt(query, documents)
-            
-            # Call LLM
-            response = self._call_llm(prompt)
-            
-            if not response:
-                return GenerationResult(
-                    success=False,
-                    error="LLM returned empty response"
-                )
-            
-            # Redact sensitive information
-            redacted_response, redacted_items = self._redact_sensitive_info(response)
-            
-            return GenerationResult(
-                success=True,
-                response=redacted_response,
-                original_response=response,
-                redacted_info=redacted_items
-            )
-        
+            response = self._llm_call(prompt)
         except Exception as e:
-            return GenerationResult(
-                success=False,
-                error=f"Generation error: {str(e)}"
-            )
-    
+            logger.error("LLM call failed: %s", type(e).__name__)
+            return GenerationResult(success=False, error="The language model call failed")
+
+        if not isinstance(response, str) or not response.strip():
+            return GenerationResult(success=False, error="The language model returned an empty response")
+
+        redacted_response, redacted_items = self._redact_sensitive_info(response)
+        return GenerationResult(
+            success=True,
+            response=redacted_response,
+            original_response=response,
+            redacted_info=redacted_items,
+        )
+
     @staticmethod
-    def _build_prompt(query: str, documents: List[Document]) -> str:
+    def _build_prompt(query: str, chunks: List[str]) -> str:
         """Build prompt with context from documents"""
         
         # System instruction
@@ -90,42 +87,14 @@ Be concise and helpful."""
         
         # Context from documents
         context = "Company Documents:\n"
-        for i, doc in enumerate(documents, 1):
-            context += f"\n[Document {i}]\n{doc.content}\n"
+        for i, chunk in enumerate(chunks, 1):
+            context += f"\n[Document {i}]\n{chunk}\n"
         
         # User question
         user_question = f"\nQuestion: {query}\n\nAnswer:"
         
         full_prompt = f"{system}\n\n{context}{user_question}"
         return full_prompt
-    
-    @staticmethod
-    def _call_llm(prompt: str) -> str:
-        """Call Groq LLM with prompt"""
-        from langchain_groq import ChatGroq
-        
-        try:
-            api_key = os.getenv('GROQ_API_KEY')
-            if not api_key:
-                return "Error: GROQ_API_KEY not set in environment"
-            
-            # Initialize Groq LLM
-            # NOTE: llama-3.1-8b-instant / llama-3.3-70b-versatile returned 404
-            # model_not_found for this account even though they appear in the
-            # Groq console — client.models.list() confirmed they aren't in this
-            # key's active model set. openai/gpt-oss-20b is currently available.
-            llm = ChatGroq(
-                temperature=0.7,
-                model_name="openai/gpt-oss-20b",
-                api_key=api_key
-            )
-            
-            # Call LLM
-            response = llm.invoke(prompt)
-            return response.content
-        
-        except Exception as e:
-            return f"Error calling Groq: {str(e)}"
     
     @staticmethod
     def _redact_sensitive_info(text: str) -> tuple:
@@ -148,34 +117,23 @@ Be concise and helpful."""
         return redacted_text, redacted_items
 
 
-if __name__ == "__main__":
-    generator = LLMGenerator()
-    
-    # Different documents for different queries
-    vacation_doc = Document(
-        id="doc_1",
-        content="Vacation Policy: All employees receive 20 days of paid vacation per year. Email HR at hr@company.com for requests.",
-        source="handbook.md",
-        metadata={"section": "time_off"}
+
+def _call_groq(prompt: str) -> str:
+    """Send the prompt to Groq and return the reply text. Raises on any failure."""
+    from langchain_groq import ChatGroq
+
+    api_key = get_settings().groq_api_key
+    if api_key is None:
+        raise LLMCallError("GROQ_API_KEY is not set")
+
+    # llama-3.1-8b-instant and llama-3.3-70b-versatile returned 404
+    # model_not_found for this account. openai/gpt-oss-20b is available.
+    llm = ChatGroq(
+        temperature=0.7,
+        model_name="openai/gpt-oss-20b",
+        api_key=api_key.get_secret_value(),
     )
-    
-    remote_doc = Document(
-        id="doc_2",
-        content="Remote Work Policy: Full-time employees can work remotely up to 2 days per week. Remote work must be pre-approved by manager.",
-        source="handbook.md",
-        metadata={"section": "work_arrangements"}
-    )
-    
-    test_cases = [
-        ("What is the vacation policy?", [vacation_doc]),
-        ("Can I work from home?", [remote_doc]),
-    ]
-    
-    print("\n" + "="*80)
-    for query, docs in test_cases:
-        result = generator.generate(query, docs)
-        print(f"\nQuery: '{query}'")
-        if result.success:
-            print(f"Response: {result.response}")
-        else:
-            print(f"Error: {result.error}")
+    content = llm.invoke(prompt).content
+    if not isinstance(content, str):
+        raise LLMCallError("Groq returned a reply that is not text")
+    return content
