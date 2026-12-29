@@ -8,7 +8,6 @@ Layer 5: Verification
 
 from typing import List, Tuple
 from pydantic import BaseModel
-from layer3_retrieval import Document
 
 class VerificationResult(BaseModel):
     """Result of verification"""
@@ -22,20 +21,16 @@ class VerificationResult(BaseModel):
 class ResponseVerifier:
     """Verifies generated responses against source documents"""
     
-    def __init__(self):
-        print("Initializing Response Verifier...")
-        print("✓ Ready to verify responses")
-    
     def verify(self, 
                query: str, 
-               documents: List[Document], 
+               chunks: List[str], 
                response: str) -> VerificationResult:
         """
         Verify if response is grounded in documents
         
         Args:
             query: Original user question
-            documents: Retrieved documents used for generation
+            chunks: Retrieved chunk texts used for generation
             response: Generated response from LLM
             
         Returns:
@@ -51,7 +46,7 @@ class ResponseVerifier:
                 issues.append("Response doesn't directly address the query")
             
             # Check 2: Is response grounded in documents?
-            grounded_score, grounded_items = self._check_grounding(documents, response)
+            grounded_score, grounded_items = self._check_grounding(chunks, response)
             
             if grounded_score < 0.3:
                 issues.append("Response may not be grounded in provided documents")
@@ -118,13 +113,13 @@ class ResponseVerifier:
         return overlap >= 2  # At least 2 words in common
     
     @staticmethod
-    def _check_grounding(documents: List[Document], response: str) -> Tuple[float, List[str]]:
+    def _check_grounding(chunks: List[str], response: str) -> Tuple[float, List[str]]:
         """
         Check if response is grounded in documents
         Returns: (grounding_score, grounded_phrases)
         """
         response_lower = response.lower()
-        documents_text = " ".join([doc.content.lower() for doc in documents])
+        documents_text = " ".join(chunk.lower() for chunk in chunks)
         
         # Extract key phrases from response (3-5 words)
         response_words = response_lower.split()
@@ -160,52 +155,3 @@ class ResponseVerifier:
         else:
             return f"⚠ Response may contain unverified information. Confidence: {confidence:.0%}. Hallucination risk: {hallucination_risk}. Review before sharing."
 
-
-if __name__ == "__main__":
-    verifier = ResponseVerifier()
-    
-    # Test documents
-    vacation_doc = Document(
-        id="doc_1",
-        content="Vacation Policy: All employees receive 20 days of paid vacation per year. Vacation days are accrued monthly at 1.67 days per month. Employees must request vacation at least 2 weeks in advance.",
-        source="handbook.md",
-        metadata={"section": "time_off"}
-    )
-    
-    remote_doc = Document(
-        id="doc_2",
-        content="Remote Work Policy: Full-time employees can work remotely up to 2 days per week. Remote work must be pre-approved by manager.",
-        source="handbook.md",
-        metadata={"section": "work_arrangements"}
-    )
-    
-    # Test cases: (query, documents, response)
-    test_cases = [
-        (
-            "What is the vacation policy?",
-            [vacation_doc],
-            "All employees receive 20 days of paid vacation per year. You accrue 1.67 days each month and must request at least 2 weeks in advance."
-        ),
-        (
-            "Can I work from home?",
-            [remote_doc],
-            "You can work from home 3 days per week with manager approval."  # INCORRECT - should be 2 days
-        ),
-        (
-            "What benefits do we have?",
-            [vacation_doc],
-            "We have unlimited vacation, free flights, and daily massages."  # HALLUCINATION
-        ),
-    ]
-    
-    print("\n" + "="*80)
-    for query, docs, response in test_cases:
-        result = verifier.verify(query, docs, response)
-        print(f"\nQuery: '{query}'")
-        print(f"Response: '{response}'")
-        print(f"Verified: {result.is_verified}")
-        print(f"Confidence: {result.confidence:.0%}")
-        print(f"Hallucination Risk: {result.hallucination_risk}")
-        if result.issues:
-            print(f"Issues: {'; '.join(result.issues)}")
-        print(f"Explanation: {result.explanation}")

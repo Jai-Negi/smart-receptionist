@@ -1,6 +1,7 @@
-import numpy as np
-from sentence_transformers import SentenceTransformer
 import logging
+from functools import lru_cache
+
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -8,6 +9,9 @@ class EmbeddingService:
     """Generate embeddings for text chunks"""
     
     def __init__(self, model_name: str = "all-MiniLM-L6-v2"):
+        # Imported here: torch takes seconds to import, and tests never need it.
+        from sentence_transformers import SentenceTransformer
+
         try:
             self.model = SentenceTransformer(model_name)
             self.embedding_dim = self.model.get_sentence_embedding_dimension()
@@ -66,3 +70,9 @@ class EmbeddingService:
         except Exception as e:
             logger.error(f"Error in similarity search: {str(e)}")
             return []
+
+
+@lru_cache(maxsize=1)
+def get_embedder() -> EmbeddingService:
+    """The one shared embedder. The model loads on first use."""
+    return EmbeddingService()

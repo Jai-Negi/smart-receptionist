@@ -1,17 +1,15 @@
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends
-from firebase_admin import firestore
-from app.services.pdf_queue import PDFQueue
-from app.auth import get_current_user, require_project_owner
 import logging
 
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.repositories.firestore_client import get_db
+
 router = APIRouter()
-db = firestore.client()
 logger = logging.getLogger(__name__)
-pdf_queue = PDFQueue()
 
 
 @router.get("/api/projects/{project_id}")
-async def get_project(project_id: str):
+async def get_project(project_id: str, db=Depends(get_db)):
     """Public project metadata. No secrets are returned."""
     try:
         doc = db.collection("projects").document(project_id).get()
@@ -32,19 +30,3 @@ async def get_project(project_id: str):
         logger.error(f"Error getting project: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
-
-@router.post("/api/projects/{project_id}/trigger-processing")
-async def trigger_pdf_processing(
-    project_id: str,
-    background_tasks: BackgroundTasks,
-    user=Depends(get_current_user),
-):
-    """Re-run PDF processing for a project (owner only)"""
-    project_data = require_project_owner(project_id, user)
-
-    pdf_url = project_data.get("pdfUrl")
-    if not pdf_url:
-        raise HTTPException(status_code=400, detail="No PDF URL found")
-
-    background_tasks.add_task(pdf_queue.process_pdf_from_url, project_id, pdf_url)
-    return {"projectId": project_id, "status": "processing_queued"}

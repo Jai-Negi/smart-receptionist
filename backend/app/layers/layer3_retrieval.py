@@ -2,21 +2,9 @@ import logging
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from firebase_admin import firestore
 from app.services.embedding_service import EmbeddingService
 
 logger = logging.getLogger(__name__)
-db = firestore.client()
-
-_embedding_service: Optional[EmbeddingService] = None
-
-
-def get_embedding_service() -> EmbeddingService:
-    """Load the embedding model once and reuse it"""
-    global _embedding_service
-    if _embedding_service is None:
-        _embedding_service = EmbeddingService()
-    return _embedding_service
 
 
 @dataclass
@@ -33,8 +21,14 @@ class DocumentRetriever:
     TOP_K = 4
     MIN_SIMILARITY = 0.25  # tune after testing with real documents
 
-    def __init__(self):
-        self.embedding_service = get_embedding_service()
+    def __init__(self, db, embedding_service: EmbeddingService):
+        """
+        Args:
+            db: a Firestore client (or the in-memory fake in tests).
+            embedding_service: the shared embedder from get_embedder().
+        """
+        self._db = db
+        self.embedding_service = embedding_service
 
     def retrieve(self, query: str, project_id: Optional[str] = None) -> RetrievalResult:
         if not query or len(query.strip()) < 3:
@@ -64,7 +58,7 @@ class DocumentRetriever:
 
     def _get_project_chunks(self, project_id: str) -> list:
         try:
-            docs = db.collection("projects").document(project_id).collection("chunks").stream()
+            docs = self._db.collection("projects").document(project_id).collection("chunks").stream()
             return [doc.to_dict() for doc in docs]
         except Exception as e:
             logger.error(f"Error fetching chunks: {str(e)}")

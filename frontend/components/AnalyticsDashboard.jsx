@@ -1,10 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import axios from 'axios';
-import { authHeaders } from '@/lib/authHeaders';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+import { api } from '@/lib/apiClient';
 
 export default function AnalyticsDashboard({ projectId }) {
   const [stats, setStats] = useState(null);
@@ -15,13 +12,12 @@ export default function AnalyticsDashboard({ projectId }) {
     if (!projectId) return;
     (async () => {
       try {
-        const res = await axios.get(
-          `${API_URL}/api/projects/${projectId}/stats`,
-          { headers: await authHeaders() }
-        );
-        setStats(res.data.stats);
+        const data = await api.get(`/api/projects/${encodeURIComponent(projectId)}/stats`, {
+          auth: true,
+        });
+        setStats(data.stats);
       } catch (err) {
-        setError(err.response?.data?.detail || err.message || 'Failed to load stats');
+        setError(err.detail || err.message || 'Failed to load stats');
       } finally {
         setLoading(false);
       }

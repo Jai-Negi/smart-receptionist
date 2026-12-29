@@ -27,6 +27,12 @@ wheels/
 .env.local
 .env.*.local
 
+# Credentials: keep service-account keys outside the repo
+*serviceAccount*.json
+*service-account*.json
+*firebase-adminsdk*.json
+credentials*.json
+
 # IDE
 .vscode/
 .idea/

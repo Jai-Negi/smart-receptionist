@@ -2,9 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
-import axios from 'axios';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+import { api, API_URL } from '@/lib/apiClient';
 
 export default function ChatPage() {
   const { projectId } = useParams();
@@ -18,10 +16,10 @@ export default function ChatPage() {
 
   useEffect(() => {
     if (!projectId) return;
-    axios
-      .get(`${API_URL}/api/projects/${projectId}`)
-      .then((res) => setProject(res.data))
-      .catch((err) => setLoadError(err.response?.data?.detail || `Cannot reach backend at ${API_URL}`));
+    api
+      .get(`/api/projects/${encodeURIComponent(projectId)}`)
+      .then(setProject)
+      .catch((err) => setLoadError(err.detail || `Cannot reach backend at ${API_URL}`));
   }, [projectId]);
 
   useEffect(() => {
@@ -39,18 +37,18 @@ export default function ChatPage() {
     setSending(true);
 
     try {
-      const res = await axios.post(`${API_URL}/api/chat/${projectId}`, {
+      const data = await api.post(`/api/chat/${encodeURIComponent(projectId)}`, {
         message: text,
         chat_history: messages.map(({ role, content }) => ({ role, content })),
       });
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: res.data.response, confidence: res.data.confidence, grounded: res.data.grounded },
+        { role: 'assistant', content: data.response, confidence: data.confidence, grounded: data.grounded },
       ]);
     } catch (err) {
       setMessages((prev) => prev.slice(0, -1));
       setInput(text);
-      setSendError(err.response?.data?.detail || 'Something went wrong. Please try again.');
+      setSendError(err.detail || 'Something went wrong. Please try again.');
     } finally {
       setSending(false);
     }
