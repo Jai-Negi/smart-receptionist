@@ -112,7 +112,7 @@ export default function Landing() {
               <p>Hi! How can I help you today?</p>
             </div>
             <div className="chat-bubble user">
-              <p>What's your vacation policy?</p>
+              <p>What&apos;s your vacation policy?</p>
             </div>
             <div className="chat-bubble assistant">
               <p>You get 20 days of paid vacation per year...</p>
